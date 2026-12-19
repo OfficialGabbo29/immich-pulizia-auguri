@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>immich-pulizia-auguri</Name>
+  <Repository>ghcr.io/OWNER/immich-pulizia-auguri:latest</Repository>
+  <Registry>https://github.com/OWNER/immich-pulizia-auguri/pkgs/container/immich-pulizia-auguri</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/OWNER/immich-pulizia-auguri/issues</Support>
+  <Project>https://github.com/OWNER/immich-pulizia-auguri</Project>
+  <Overview>Companion app for Immich that automatically finds "good morning", "good night" and holiday greeting images, GIFs and short videos (the typical WhatsApp chain messages) by reading their text with OCR, and moves them to a review album or to the Immich trash. Each Immich user signs in on the web page and enables or disables the cleanup for their own library. Keywords are in Italian (buongiorno, buonanotte, buon Natale, buona Pasqua...) and can be extended per user.&#xD;
+&#xD;
+App companion per Immich: trova automaticamente immagini, GIF e video brevi di buongiorno, buonanotte e auguri delle festività leggendone il testo con OCR, e li sposta in un album di controllo o nel cestino di Immich. Ogni utente attiva o disattiva la pulizia per la propria libreria.</Overview>
+  <Category>MediaApp:Photos Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/OWNER/immich-pulizia-auguri/main/unraid/immich-pulizia-auguri.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/OWNER/immich-pulizia-auguri/main/unraid/icon.png</Icon>
+  <Requires>A running Immich server (https://immich.app). Immich deve essere già installato.</Requires>
+  <Config Name="WebUI port" Target="8080" Default="8095" Mode="tcp" Description="Porta della pagina web." Type="Port" Display="always" Required="true" Mask="false">8095</Config>
+  <Config Name="Immich URL" Target="IMMICH_URL" Default="http://192.168.1.10:2283" Mode="" Description="Indirizzo del server Immich raggiungibile dal container, es. http://IP-DEL-SERVER:2283 (senza /api)." Type="Variable" Display="always" Required="true" Mask="false">http://192.168.1.10:2283</Config>
+  <Config Name="Intervallo (ore)" Target="INTERVAL_HOURS" Default="6" Mode="" Description="Ogni quante ore eseguire la scansione automatica." Type="Variable" Display="always" Required="false" Mask="false">6</Config>
+  <Config Name="Durata massima video (secondi)" Target="MAX_VIDEO_SECONDS" Default="120" Mode="" Description="I video più lunghi non vengono controllati." Type="Variable" Display="advanced" Required="false" Mask="false">120</Config>
+  <Config Name="Fotogrammi per video/GIF" Target="FRAMES_PER_VIDEO" Default="8" Mode="" Description="Quanti fotogrammi leggere da ogni video o GIF." Type="Variable" Display="advanced" Required="false" Mask="false">8</Config>
+  <Config Name="Nome album di controllo" Target="ALBUM_NAME" Default="🗑️ Da eliminare - Auguri" Mode="" Description="Album in cui finiscono le immagini trovate in modalità controllo." Type="Variable" Display="advanced" Required="false" Mask="false">🗑️ Da eliminare - Auguri</Config>
+  <Config Name="Dati" Target="/data" Default="/mnt/user/appdata/immich-pulizia-auguri" Mode="rw" Description="Impostazioni degli utenti e stato delle scansioni." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/immich-pulizia-auguri</Config>
+</Container>

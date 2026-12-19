@@ -235,6 +235,7 @@ sk = os.path.join(DATA, "secret.key")
 if not os.path.exists(sk):
     open(sk, "w").write(secrets.token_hex(32))
 app.secret_key = open(sk).read().strip()
+app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True)
 
 PAGE = """<!doctype html><html lang="it"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

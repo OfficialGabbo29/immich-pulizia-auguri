@@ -1,0 +1,96 @@
+# 🧹 Immich – Pulizia auguri
+
+*[English below](#english)*
+
+App da affiancare a [Immich](https://immich.app). Trova da sola **immagini, GIF e video** di
+*buongiorno*, *buonanotte* e auguri delle festività (le classiche catene di WhatsApp)
+leggendone il testo con OCR, e li sposta in un **album di controllo** o nel **cestino di Immich**.
+
+**Ogni utente di Immich** entra nella pagina web con il proprio account e decide da sé se attivarla.
+
+- **Immagini:** legge il testo dell'anteprima, anche se è chiaro su sfondo scuro.
+- **GIF animate:** legge più fotogrammi lungo l'animazione.
+- **Video:** legge più fotogrammi, ma solo nei video brevi (di default fino a 120 s). I video lunghi
+  non vengono nemmeno scaricati. Le "GIF" di WhatsApp in Immich sono video MP4, quindi rientrano qui.
+- **Funziona su tutta la libreria**, oppure solo sui file arrivati da WhatsApp, a scelta di ogni utente.
+- **Sicuro:** il cestino di Immich è recuperabile e non elimina mai in modo definitivo. La modalità predefinita è l'album di controllo.
+
+> **Nota:** le parole cercate sono in italiano. Ogni utente può aggiungerne altre dalla pagina.
+
+## Installazione su Unraid
+
+### Da Community Applications
+Cerca **immich-pulizia-auguri** nella scheda **Apps**, clicca *Install*, imposta **Immich URL** e
+clicca *Apply*. Fatto.
+
+### Senza Community Applications (template manuale)
+Dal terminale di Unraid:
+```bash
+wget -O /boot/config/plugins/dockerMan/templates-user/my-immich-pulizia-auguri.xml \
+  https://raw.githubusercontent.com/OWNER/immich-pulizia-auguri/main/unraid/immich-pulizia-auguri.xml
+```
+Poi apri **Docker → Add Container**, scegli **immich-pulizia-auguri** dal menu *Template*, imposta
+**Immich URL** (es. `http://192.168.1.10:2283`) e clicca *Apply*.
+
+### Docker / docker compose (qualsiasi sistema)
+```yaml
+services:
+  immich-pulizia-auguri:
+    image: ghcr.io/OWNER/immich-pulizia-auguri:latest
+    container_name: immich-pulizia-auguri
+    restart: unless-stopped
+    ports:
+      - "8095:8080"
+    environment:
+      IMMICH_URL: http://192.168.1.10:2283   # indirizzo del tuo Immich
+      INTERVAL_HOURS: 6
+    volumes:
+      - ./data:/data
+```
+Se lo aggiungi al `docker-compose.yml` di Immich, puoi usare `IMMICH_URL: http://immich-server:2283`.
+
+## Uso
+1. Apri `http://IP-DEL-SERVER:8095`.
+2. Accedi con email e password di Immich. La password **non viene salvata**: viene creata nel tuo
+   account una chiave API "Pulizia auguri" con i soli permessi necessari. Se entri in Immich con
+   OAuth, crea una chiave a mano e usa *Accedi con una chiave API*.
+3. Spunta **Pulizia automatica attiva** e scegli:
+   - **album di controllo** (consigliato all'inizio) oppure **cestino**
+   - **controlla anche i video** sì/no
+   - **solo WhatsApp** sì/no
+   - **parole aggiuntive** (es. *buon compleanno*, che di default non c'è) e **parole minime** (2 = più prudente)
+4. **Esegui ora** avvia subito una scansione. Poi gira da sola ogni 6 ore e analizza solo i file nuovi.
+
+Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disattiva tutto.
+
+## Variabili
+
+| Variabile | Predefinito | Descrizione |
+|---|---|---|
+| `IMMICH_URL` | `http://immich:2283` | Indirizzo di Immich (senza `/api`) |
+| `INTERVAL_HOURS` | `6` | Ogni quante ore gira la scansione |
+| `MAX_VIDEO_SECONDS` | `120` | I video più lunghi vengono ignorati |
+| `FRAMES_PER_VIDEO` | `8` | Fotogrammi letti per ogni video o GIF |
+| `ALBUM_NAME` | `🗑️ Da eliminare - Auguri` | Nome dell'album di controllo |
+
+## Cose da sapere
+- La **prima scansione** di una libreria grande è lenta (circa 1 secondo per foto). Le successive sono rapide.
+- L'OCR non legge bene tutte le scritte molto decorate, quindi qualcosa può sfuggire. Al contrario, una foto vera
+  con scritto "Buon Natale" (uno striscione, una torta) verrebbe presa: per questo all'inizio conviene l'album di controllo.
+- La pagina è pensata per la **rete di casa**. Non esporla su internet senza un reverse proxy con autenticazione.
+- Serve una versione recente di Immich (v2 o successive), che supporti le chiavi API con permessi.
+
+---
+
+## English
+
+Companion app for [Immich](https://immich.app). It finds "good morning", "good night" and holiday
+greeting **images, GIFs and short videos** by reading their text with OCR (Tesseract), and moves
+them to a review album or to the Immich trash (never permanently deleted). Each Immich user
+signs in on the web UI and enables it for their own library. Built-in keywords are **Italian**.
+Users can add their own in any language that Tesseract's `ita+eng` models can read.
+
+Install it from Unraid Community Applications, or with the `docker compose` example above
+(`ghcr.io/OWNER/immich-pulizia-auguri:latest`, port `8080`, volume `/data`, env `IMMICH_URL`).
+
+Not affiliated with the Immich project. License: MIT.
