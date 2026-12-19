@@ -27,7 +27,7 @@ clicca *Apply*. Fatto.
 Dal terminale di Unraid:
 ```bash
 wget -O /boot/config/plugins/dockerMan/templates-user/my-immich-pulizia-auguri.xml \
-  https://raw.githubusercontent.com/OWNER/immich-pulizia-auguri/main/unraid/immich-pulizia-auguri.xml
+  https://raw.githubusercontent.com/OfficialGabbo29/immich-pulizia-auguri/main/unraid/immich-pulizia-auguri.xml
 ```
 Poi apri **Docker → Add Container**, scegli **immich-pulizia-auguri** dal menu *Template*, imposta
 **Immich URL** (es. `http://192.168.1.10:2283`) e clicca *Apply*.
@@ -36,7 +36,7 @@ Poi apri **Docker → Add Container**, scegli **immich-pulizia-auguri** dal menu
 ```yaml
 services:
   immich-pulizia-auguri:
-    image: ghcr.io/OWNER/immich-pulizia-auguri:latest
+    image: ghcr.io/officialgabbo29/immich-pulizia-auguri:latest
     container_name: immich-pulizia-auguri
     restart: unless-stopped
     ports:
@@ -91,6 +91,6 @@ signs in on the web UI and enables it for their own library. Built-in keywords a
 Users can add their own in any language that Tesseract's `ita+eng` models can read.
 
 Install it from Unraid Community Applications, or with the `docker compose` example above
-(`ghcr.io/OWNER/immich-pulizia-auguri:latest`, port `8080`, volume `/data`, env `IMMICH_URL`).
+(`ghcr.io/officialgabbo29/immich-pulizia-auguri:latest`, port `8080`, volume `/data`, env `IMMICH_URL`).
 
 Not affiliated with the Immich project. License: MIT.

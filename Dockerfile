@@ -1,5 +1,5 @@
 FROM python:3.12-slim
-LABEL org.opencontainers.image.source="https://github.com/OWNER/immich-pulizia-auguri" \
+LABEL org.opencontainers.image.source="https://github.com/OfficialGabbo29/immich-pulizia-auguri" \
       org.opencontainers.image.description="Pulizia automatica di immagini, GIF e video di auguri per Immich" \
       org.opencontainers.image.licenses="MIT"
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ita ffmpeg \
