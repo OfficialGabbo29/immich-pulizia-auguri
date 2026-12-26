@@ -17,6 +17,7 @@ IMMICH_URL = os.environ.get("IMMICH_URL", "http://immich:2283").rstrip("/")
 DATA = os.environ.get("DATA_DIR", "/data")
 INTERVAL_H = float(os.environ.get("INTERVAL_HOURS", "6"))
 ALBUM = os.environ.get("ALBUM_NAME", "🗑️ Da eliminare - Auguri")
+KEEP_ALBUM = os.environ.get("KEEP_ALBUM_NAME", "✋ Non eliminare")
 PERMISSIONS = ["asset.read", "asset.view", "asset.download", "asset.delete",
                "album.read", "album.create", "albumAsset.create", "user.read"]
 PERM_V = 2   # da aumentare quando cambiano i PERMISSIONS: al prossimo accesso si crea una chiave nuova
@@ -226,6 +227,30 @@ def count_assets(key, body):
     except Exception:
         return None
 
+def protected_ids(key, u):
+    """File da non toccare mai: album «Non eliminare» (creato se manca) e, se scelto, i file nei propri album.
+    I preferiti si riconoscono direttamente dal file (isFavorite)."""
+    albums = immich("GET", "/albums", key=key)
+    if not any(a["albumName"] == KEEP_ALBUM for a in albums):
+        try:
+            albums.append(immich("POST", "/albums", key=key, json={"albumName": KEEP_ALBUM,
+                          "description": "Le foto in questo album non vengono mai spostate dalla pulizia auguri."}))
+        except requests.HTTPError:
+            pass
+    ids = set()
+    for a in albums:
+        if a["albumName"] == ALBUM:
+            continue                         # l'album di controllo non protegge
+        if a["albumName"] == KEEP_ALBUM or u.get("keep_albums", True):
+            try:
+                ids.update(x["id"] for x in immich("GET", f"/albums/{a['id']}", key=key).get("assets", []))
+            except requests.HTTPError:
+                pass
+    return ids
+
+def is_protected(a, keep, u):
+    return a["id"] in keep or (u.get("keep_favorites", True) and a.get("isFavorite"))
+
 class Mover:
     """Sposta subito, a gruppi, i file trovati: niente resta in sospeso a fine scansione."""
     def __init__(self, key, mode):
@@ -263,6 +288,9 @@ def _scan(uid, u):
     min_hits = int(u.get("min_hits", 1))
     mover = Mover(key, u.get("mode", "review"))
     pr = PROGRESS[uid]
+    pr["phase"] = "Leggo le foto da non toccare…"
+    keep = protected_ids(key, u)
+    skipped = 0
     pr["phase"] = "Conto i file…"
     totals = [count_assets(key, {**base, "type": t}) for t in types]
     if all(t is not None for t in totals):
@@ -285,6 +313,9 @@ def _scan(uid, u):
             for a in res["items"]:
                 if a["id"] in done:
                     continue
+                if is_protected(a, keep, u):
+                    skipped += 1             # non segnata come controllata: se la togli dall'album, viene ripresa
+                    continue
                 # l'utente può averla disattivata nel frattempo
                 if uid in STOP_REQ or (analyzed % 20 == 0 and
                                        not load_users().get(uid, {}).get("enabled")):
@@ -305,6 +336,8 @@ def _scan(uid, u):
                     mover.add(a["id"])
                     pr["moved"] = mover.moved
                 if analyzed % 50 == 0:
+                    if analyzed % 500 == 0:
+                        keep = protected_ids(key, u)   # scansioni lunghe: rileggo gli album ogni tanto
                     checkpoint()
                     tot = f"/{pr['total']}" if pr["total"] else ""
                     print(f"[{u.get('name')}] {analyzed}{tot} analizzati, {len(log)} trovati")
@@ -319,6 +352,7 @@ def _scan(uid, u):
         return
     save_user(uid, {"last_run": now(),
                     "last_result": f"Analizzati {analyzed} nuovi file, {len(log)} {dest}."
+                                   + (f" {skipped} protetti e saltati." if skipped else "")
                                    + (" (interrotta)" if stop else "")})
     print(f"[{u.get('name')}] finito: analizzati {analyzed}, trovati {len(log)}")
 
@@ -353,6 +387,7 @@ button.sec{background:#e4e6f3;color:#333}button.red{background:#c0392b}
 .row{display:flex;gap:8px;flex-wrap:wrap}.msg{background:#fff4d6;padding:10px;border-radius:8px;margin-bottom:12px}
 .sw{display:flex;align-items:center;gap:10px;font-weight:600;margin-top:14px}.sw input{width:20px;height:20px}
 small{color:#666;font-weight:400}
+.keep{border:1px solid #dde;border-radius:10px;margin-top:16px;padding:4px 14px 12px}.keep legend{font-weight:600;padding:0 6px}
 .prog{background:#eef0fb;border-radius:10px;padding:14px;margin-top:18px;font-size:.9rem}
 .bar{background:#d6daf2;border-radius:6px;height:12px;margin:8px 0;overflow:hidden}
 .bar div{background:#4250af;height:100%;width:5%;transition:width .5s}
@@ -384,6 +419,11 @@ Poi premi <b>Rianalizza tutto</b>, così i video e le GIF già saltati vengono c
 <option value="trash" {{'selected' if u.mode=='trash'}}>Spostarle nel cestino di Immich</option></select>
 <label class="sw"><input type="checkbox" name="include_videos" {{'checked' if u.include_videos != False}}> Controlla anche i video <small>(solo quelli brevi, fino a {{maxv}} s)</small></label>
 <label class="sw"><input type="checkbox" name="only_whatsapp" {{'checked' if u.only_whatsapp}}> Solo immagini arrivate da WhatsApp <small>(più veloce, meno rischi)</small></label>
+<fieldset class="keep"><legend>✋ Foto da non toccare mai</legend>
+<label class="sw"><input type="checkbox" name="keep_favorites" {{'checked' if u.keep_favorites != False}}> Le foto nei <b>preferiti</b> ❤️</label>
+<label class="sw"><input type="checkbox" name="keep_albums" {{'checked' if u.keep_albums != False}}> Le foto che ho messo in un <b>mio album</b></label>
+<small>Sempre protette: le foto nell'album <b>«{{keep_album}}»</b> (lo trovi in Immich: mettici quello che vuoi salvare).
+Una foto rimessa a posto dal cestino o tolta dall'album di controllo non viene più toccata.</small></fieldset>
 <label>Parole aggiuntive <small>(separate da virgola; frasi intere, es. «buon compleanno». Buongiorno, buonanotte, Natale, Pasqua, buon anno… ci sono già)</small></label>
 <input type="text" name="extra" value="{{', '.join(u.extra_keywords or [])}}" placeholder="es. buon compleanno, un abbraccio">
 <label>Parole minime per immagine <small>(2 = più prudente)</small></label>
@@ -433,7 +473,7 @@ def index():
         session.clear()
     relogin = bool(u) and ((u.get("perm_v", 1) < PERM_V and u.get("api_key_id"))
                            or u.get("api_key") in NEEDS_RELOGIN)
-    return render_template_string(PAGE, u=D(u) if u else None, album=ALBUM, relogin=relogin, version=os.environ.get("APP_VERSION", "dev"),
+    return render_template_string(PAGE, u=D(u) if u else None, album=ALBUM, relogin=relogin, keep_album=KEEP_ALBUM, version=os.environ.get("APP_VERSION", "dev"),
                                   running=uid in RUNNING, interval=f"{INTERVAL_H:g}", maxv=f"{MAX_VIDEO_S:g}")
 
 def register(me, key, key_id=None, perm_v=1):
@@ -511,6 +551,8 @@ def save():
         save_user(uid, {"enabled": "enabled" in f, "mode": f.get("mode", "review"),
                         "only_whatsapp": "only_whatsapp" in f,
                         "include_videos": "include_videos" in f,
+                        "keep_favorites": "keep_favorites" in f,
+                        "keep_albums": "keep_albums" in f,
                         "extra_keywords": extra,
                         "min_hits": max(1, min(5, int(f.get("min_hits") or 1)))})
         flash("Impostazioni salvate." + (" La pulizia è attiva ✅" if "enabled" in f else " La pulizia è disattivata."))

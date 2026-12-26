@@ -67,6 +67,13 @@ Se lo aggiungi al `docker-compose.yml` di Immich, puoi usare `IMMICH_URL: http:/
    a gruppi di 10**, non alla fine: se fermi la scansione o il container si riavvia, quello che è già
    stato trovato resta spostato.
 
+### Foto da non toccare mai
+- **Preferiti ❤️:** le foto con il cuoricino in Immich vengono saltate (si può disattivare).
+- **Album «✋ Non eliminare»:** l'app lo crea da sola nel tuo Immich. Tutto quello che ci metti dentro viene saltato, sempre.
+- **Foto nei tuoi album:** tutto quello che hai messo in un tuo album viene saltato (si può disattivare).
+- **Una foto rimessa a posto** dal cestino, o tolta dall'album di controllo, non viene più toccata.
+- Le foto protette non vengono segnate come controllate: se le togli dalla protezione, alla scansione dopo vengono controllate.
+
 Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disattiva tutto.
 
 ## Variabili
@@ -79,6 +86,7 @@ Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disatti
 | `FRAMES_PER_VIDEO` | `8` | Fotogrammi letti per ogni video o GIF |
 | `ALBUM_NAME` | `🗑️ Da eliminare - Auguri` | Nome dell'album di controllo |
 | `MAX_SCANS` | `2` | Quanti utenti possono fare la scansione insieme |
+| `KEEP_ALBUM_NAME` | `✋ Non eliminare` | Nome dell'album delle foto protette |
 
 ## Cose da sapere
 - La **prima scansione** di una libreria grande è lenta (circa 1 secondo per foto). Le successive sono rapide.
