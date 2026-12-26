@@ -5,8 +5,9 @@ LABEL org.opencontainers.image.source="https://github.com/OfficialGabbo29/immich
 RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ita ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir requests pytesseract pillow flask waitress
+ARG APP_VERSION=dev
 COPY app.py /app/app.py
-ENV PYTHONUNBUFFERED=1 DATA_DIR=/data \
+ENV PYTHONUNBUFFERED=1 DATA_DIR=/data APP_VERSION=$APP_VERSION \
     IMMICH_URL=http://immich:2283 INTERVAL_HOURS=6 MAX_VIDEO_SECONDS=120 FRAMES_PER_VIDEO=8
 VOLUME /data
 EXPOSE 8080

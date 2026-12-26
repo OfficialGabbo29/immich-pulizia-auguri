@@ -1,9 +1,8 @@
 name: Docker image
 
+# Di solito l'immagine si costruisce sul server di build con scripts/build.sh.
+# Questa costruzione (anche per ARM) parte solo a mano: GitHub → Actions → Docker image → Run workflow.
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -36,6 +35,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
+          build-args: APP_VERSION=main-${{ github.sha }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

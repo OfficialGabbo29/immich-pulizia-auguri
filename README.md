@@ -84,6 +84,31 @@ Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disatti
 - La pagina è pensata per la **rete di casa**. Non esporla su internet senza un reverse proxy con autenticazione.
 - Serve una versione recente di Immich (v2 o successive), che supporti le chiavi API con permessi.
 
+## Per chi sviluppa: costruire l'immagine sul server di build
+
+L'immagine non si costruisce più a ogni modifica su GitHub. La costruisce il **server di build**, con lo
+stesso collegamento SSH di Personal Finance (`/mnt/user/Software/Personal_Finance/remoto/`).
+
+Solo la prima volta, dal tuo Unraid:
+```bash
+mkdir -p /mnt/user/Software/Immich_Pulizia_Auguri
+curl -fsSL https://raw.githubusercontent.com/OfficialGabbo29/immich-pulizia-auguri/main/scripts/build.sh \
+  -o /mnt/user/Software/Immich_Pulizia_Auguri/build.sh
+```
+Ogni volta:
+```bash
+bash /mnt/user/Software/Immich_Pulizia_Auguri/build.sh
+```
+- Lo script **si aggiorna da solo**. Sul server di build scarica il codice, costruisce l'immagine e la carica su
+  `ghcr.io/officialgabbo29/immich-pulizia-auguri` (`:latest` e `:sha-xxxxxxx`).
+- Il **registro** si vede in diretta. Ctrl+C smette solo di guardarlo: la costruzione va avanti. Se la connessione
+  cade, il registro si riattacca da solo.
+- Usa lo **stesso token GitHub** di `pf-server.sh`. Se non lo trova, lo chiede una volta.
+- **Per costruire sul tuo server**, una volta: `IPA_QUI=1 bash /mnt/user/Software/Immich_Pulizia_Auguri/build.sh`.
+  Se il collegamento al server di build non esiste, la costruzione avviene comunque sul tuo server.
+- Alla fine, su Unraid: *Docker → Check for Updates → Apply Update*.
+- La GitHub Action (anche per ARM) resta disponibile a mano: *Actions → Docker image → Run workflow*.
+
 ---
 
 ## English

@@ -14,8 +14,9 @@ IMMICH_URL = os.environ.get("IMMICH_URL", "http://immich:2283").rstrip("/")
 DATA = os.environ.get("DATA_DIR", "/data")
 INTERVAL_H = float(os.environ.get("INTERVAL_HOURS", "6"))
 ALBUM = os.environ.get("ALBUM_NAME", "🗑️ Da eliminare - Auguri")
-PERMISSIONS = ["asset.read", "asset.view", "asset.delete",
+PERMISSIONS = ["asset.read", "asset.view", "asset.download", "asset.delete",
                "album.read", "album.create", "albumAsset.create", "user.read"]
+PERM_V = 2   # da aumentare quando cambiano i PERMISSIONS: al prossimo accesso si crea una chiave nuova
 
 KEYWORDS = [
     "buongiorno", "buon giorno", "buonanotte", "buona notte", "buona giornata",
@@ -95,6 +96,8 @@ def seconds(d):
     except ValueError:
         return 0
 
+NEEDS_RELOGIN = set()   # chiavi API a cui manca un permesso
+
 def frames(key, a):
     """Restituisce i fotogrammi da leggere, uno alla volta."""
     from PIL import Image, ImageSequence
@@ -106,19 +109,37 @@ def frames(key, a):
             return            # video lunghi = video personali, non li tocco
         n = max(1, FRAMES)
         times = [dur * (i + 0.5) / n for i in range(n)] if dur else [0, 1, 2, 4, 6, 9]
-        url = f"{IMMICH_URL}/api/assets/{a['id']}/original"
-        with tempfile.TemporaryDirectory() as td:
-            for i, t in enumerate(times):
-                out = os.path.join(td, f"{i}.jpg")
-                subprocess.run(["ffmpeg", "-loglevel", "error", "-y",
-                                "-headers", f"x-api-key: {key}\r\n",
-                                "-ss", f"{t:.2f}", "-i", url, "-frames:v", "1", out],
-                               timeout=120, check=False)
-                if os.path.exists(out):
-                    yield Image.open(out)
+        got = 0
+        # «playback» basta il permesso asset.view; «original» serve asset.download
+        for path in ("video/playback", "original"):
+            url = f"{IMMICH_URL}/api/assets/{a['id']}/{path}"
+            with tempfile.TemporaryDirectory() as td:
+                for i, t in enumerate(times):
+                    out = os.path.join(td, f"{i}.jpg")
+                    subprocess.run(["ffmpeg", "-loglevel", "error", "-y",
+                                    "-headers", f"x-api-key: {key}\r\n",
+                                    "-ss", f"{t:.2f}", "-i", url, "-frames:v", "1", out],
+                                   timeout=120, check=False, capture_output=True)
+                    if os.path.exists(out):
+                        got += 1
+                        yield Image.open(out)
+            if got:
+                return
+        # nessun fotogramma: almeno l'anteprima del video
+        raw = immich("GET", f"/assets/{a['id']}/thumbnail", key=key, params={"size": "preview"})
+        yield Image.open(io.BytesIO(raw))
         return
-    if mime == "image/gif" or name.endswith(".gif") or name.endswith(".webp"):
-        raw = immich("GET", f"/assets/{a['id']}/original", key=key)
+    if mime in ("image/gif", "image/webp") or name.endswith((".gif", ".webp")):
+        try:
+            raw = immich("GET", f"/assets/{a['id']}/original", key=key)
+        except requests.HTTPError as e:
+            if e.response is None or e.response.status_code != 403:
+                raise
+            # chiave senza asset.download (creata da una versione vecchia): uso l'anteprima
+            NEEDS_RELOGIN.add(key)
+            raw = immich("GET", f"/assets/{a['id']}/thumbnail", key=key, params={"size": "preview"})
+            yield Image.open(io.BytesIO(raw))
+            return
         img = Image.open(io.BytesIO(raw))
         total = getattr(img, "n_frames", 1)
         if total > 1:
@@ -323,6 +344,10 @@ small{color:#666;font-weight:400}
 <input type="password" name="key" required><button>Accedi</button></form></details>
 {% else %}
 <p>Ciao <b>{{u.name}}</b> 👋</p>
+{% if relogin %}<div class="msg">⚠️ Alla tua chiave API manca il permesso <b>asset.download</b>, che serve per leggere GIF e video.
+{% if u.api_key_id %}Premi <b>Esci</b> e rientra con email e password: la chiave si aggiorna da sola.
+Poi premi <b>Rianalizza tutto</b>, così i video e le GIF già saltati vengono controllati di nuovo.
+{% else %}In Immich aggiungi il permesso <b>asset.download</b> alla tua chiave, poi premi <b>Rianalizza tutto</b>.{% endif %}</div>{% endif %}
 <form method="post" action="/save">
 <label class="sw"><input type="checkbox" name="enabled" {{'checked' if u.enabled}}> Pulizia automatica attiva</label>
 <label>Cosa fare con le immagini trovate</label>
@@ -366,7 +391,7 @@ upd();
 {% if u.last_found %}<ul>{% for f in u.last_found %}<li>{{f}}</li>{% endfor %}</ul>{% endif %}
 <hr><div class="row"><form method="post" action="/logout"><button class="sec">Esci</button></form>
 <form method="post" action="/forget" onsubmit="return confirm('Rimuovere il tuo account dalla pulizia?')"><button class="red">Rimuovi il mio account</button></form></div>
-<p><small>La scansione automatica gira ogni {{interval}} ore.</small></p>
+<p><small>La scansione automatica gira ogni {{interval}} ore · versione {{version}}</small></p>
 {% endif %}</div></body></html>"""
 
 class D(dict):
@@ -378,14 +403,16 @@ def index():
     u = load_users().get(uid) if uid else None
     if uid and not u:
         session.clear()
-    return render_template_string(PAGE, u=D(u) if u else None, album=ALBUM,
+    relogin = bool(u) and ((u.get("perm_v", 1) < PERM_V and u.get("api_key_id"))
+                           or u.get("api_key") in NEEDS_RELOGIN)
+    return render_template_string(PAGE, u=D(u) if u else None, album=ALBUM, relogin=relogin, version=os.environ.get("APP_VERSION", "dev"),
                                   running=uid in RUNNING, interval=f"{INTERVAL_H:g}", maxv=f"{MAX_VIDEO_S:g}")
 
-def register(me, key, key_id=None):
+def register(me, key, key_id=None, perm_v=1):
     uid = me["id"]
     existing = load_users().get(uid, {})
     save_user(uid, {"name": me.get("name") or me.get("email"), "email": me.get("email"),
-                    "api_key": key, "api_key_id": key_id,
+                    "api_key": key, "api_key_id": key_id, "perm_v": perm_v,
                     "enabled": existing.get("enabled", False),
                     "mode": existing.get("mode", "review"),
                     "only_whatsapp": existing.get("only_whatsapp", False)})
@@ -403,7 +430,7 @@ def login():
     try:
         uid = r["userId"]
         old = load_users().get(uid)
-        if old and old.get("api_key"):
+        if old and old.get("api_key") and old.get("perm_v", 1) >= PERM_V:
             try:
                 immich("GET", "/users/me", key=old["api_key"])
                 session["uid"] = uid
@@ -412,8 +439,13 @@ def login():
                 pass  # chiave revocata: ne creo una nuova
         k = immich("POST", "/api-keys", token=tok,
                    json={"name": "Pulizia auguri", "permissions": PERMISSIONS})
+        if old and old.get("api_key_id"):
+            try:   # tolgo la chiave vecchia, con meno permessi
+                immich("DELETE", f"/api-keys/{old['api_key_id']}", token=tok)
+            except requests.HTTPError:
+                pass
         me = immich("GET", "/users/me", token=tok)
-        register(me, k["secret"], k["apiKey"]["id"])
+        register(me, k["secret"], k["apiKey"]["id"], PERM_V)
     except requests.HTTPError as e:
         flash(f"Impossibile creare la chiave API: {e}")
     finally:
@@ -429,7 +461,7 @@ def login_key():
     except requests.HTTPError:
         flash("Chiave API non valida (serve almeno il permesso user.read).")
         return redirect("/")
-    register(me, key)
+    register(me, key, perm_v=PERM_V)   # chi la incolla sceglie da sé i permessi
     return redirect("/")
 
 def need_user():
@@ -498,5 +530,5 @@ def forget():
 if __name__ == "__main__":
     threading.Thread(target=scheduler, daemon=True).start()
     from waitress import serve
-    print(f"Pulizia auguri su :8080 → Immich {IMMICH_URL}, ogni {INTERVAL_H:g} ore")
+    print(f"Pulizia auguri {os.environ.get('APP_VERSION', 'dev')} su :8080 → Immich {IMMICH_URL}, ogni {INTERVAL_H:g} ore")
     serve(app, host="0.0.0.0", port=8080, threads=4)
