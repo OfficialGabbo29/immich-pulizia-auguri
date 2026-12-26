@@ -59,6 +59,8 @@ Se lo aggiungi al `docker-compose.yml` di Immich, puoi usare `IMMICH_URL: http:/
    - **controlla anche i video** sì/no
    - **solo WhatsApp** sì/no
    - **parole aggiuntive** (es. *buon compleanno*, che di default non c'è) e **parole minime** (2 = più prudente)
+     Le parole aggiuntive vanno scritte come **frasi intere**: le parole singole troppo generiche (es. *anno*, *buon*)
+     vengono rifiutate, perché prenderebbero anche foto vere (*anno* è dentro *hanno*).
 4. **Esegui ora** avvia subito una scansione. Poi gira da sola ogni 6 ore e analizza solo i file nuovi.
    Durante la scansione la pagina mostra **l'avanzamento** (file analizzati, trovati e già spostati,
    file in lettura) e un pulsante **Ferma la scansione**. I file trovati vengono spostati **subito,
@@ -76,6 +78,7 @@ Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disatti
 | `MAX_VIDEO_SECONDS` | `120` | I video più lunghi vengono ignorati |
 | `FRAMES_PER_VIDEO` | `8` | Fotogrammi letti per ogni video o GIF |
 | `ALBUM_NAME` | `🗑️ Da eliminare - Auguri` | Nome dell'album di controllo |
+| `MAX_SCANS` | `2` | Quanti utenti possono fare la scansione insieme |
 
 ## Cose da sapere
 - La **prima scansione** di una libreria grande è lenta (circa 1 secondo per foto). Le successive sono rapide.

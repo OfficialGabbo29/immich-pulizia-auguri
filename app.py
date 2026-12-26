@@ -10,6 +10,9 @@ from datetime import datetime
 import requests
 from flask import Flask, request, session, redirect, render_template_string, flash
 
+# Tesseract di serie usa tutti i processori per ogni immagine: con più scansioni insieme
+# si intralciano e tutto diventa lentissimo. Un processore per OCR è molto più veloce.
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 IMMICH_URL = os.environ.get("IMMICH_URL", "http://immich:2283").rstrip("/")
 DATA = os.environ.get("DATA_DIR", "/data")
 INTERVAL_H = float(os.environ.get("INTERVAL_HOURS", "6"))
@@ -35,7 +38,8 @@ KEYWORDS = [
 os.makedirs(os.path.join(DATA, "state"), exist_ok=True)
 USERS_FILE = os.path.join(DATA, "users.json")
 LOCK = threading.Lock()          # protegge users.json
-RUN_LOCK = threading.Lock()      # una scansione alla volta (OCR è pesante)
+MAX_SCANS = max(1, int(os.environ.get("MAX_SCANS", "2")))
+SCANS = threading.BoundedSemaphore(MAX_SCANS)   # quante scansioni insieme (l'OCR è pesante)
 RUNNING = set()
 
 # ---------------------------------------------------------------- utilità
@@ -44,6 +48,28 @@ def compact(s):
     for a, b in (("à","a"),("è","e"),("é","e"),("ì","i"),("ò","o"),("ù","u"),("’","'")):
         s = s.replace(a, b)
     return re.sub(r"[^a-z]", "", s)
+
+def words(s):
+    """Testo in parole semplici: minuscole, senza accenti né punteggiatura."""
+    s = s.lower()
+    for a, b in (("à","a"),("è","e"),("é","e"),("ì","i"),("ò","o"),("ù","u")):
+        s = s.replace(a, b)
+    return re.sub(r"[^a-z]+", " ", s).split()
+
+def extra_ok(k):
+    """Parole aggiuntive troppo generiche (es. «anno», «buon») prenderebbero anche foto vere."""
+    w = words(k)
+    return len(w) >= 2 or (len(w) == 1 and len(w[0]) >= 7)
+
+def build_matchers(extra):
+    """Parole di serie: cercate anche senza spazi (l'OCR spesso li sbaglia).
+    Parole aggiuntive: solo come parole intere, così «anno» non trova «hanno»."""
+    m = [(k, compact(k), None) for k in KEYWORDS]
+    for k in extra:
+        if extra_ok(k):
+            rx = re.compile(r"(?<![a-z])" + r" ?".join(map(re.escape, words(k))) + r"(?![a-z])")
+            m.append((k.strip(), None, rx))
+    return m
 
 def load_users():
     with LOCK:
@@ -153,11 +179,13 @@ def frames(key, a):
     raw = immich("GET", f"/assets/{a['id']}/thumbnail", key=key, params={"size": "preview"})
     yield Image.open(io.BytesIO(raw))
 
-def analyze(key, a, patterns, min_hits):
+def analyze(key, a, matchers, min_hits):
     hits = set()
     for img in frames(key, a):
-        c = compact(ocr_img(img))
-        hits.update(p for p in patterns if p in c)
+        txt = ocr_img(img)
+        c, spaced = compact(txt), " ".join(words(txt))
+        hits.update(name for name, comp, rx in matchers
+                    if (comp and comp in c) or (rx and rx.search(spaced)))
         if len(hits) >= min_hits:
             break     # trovato: inutile leggere gli altri fotogrammi
     return sorted(hits)
@@ -171,11 +199,12 @@ def scan_user(uid):
     if not u or uid in RUNNING:
         return
     RUNNING.add(uid)
-    PROGRESS[uid] = {"phase": "In coda, attende la fine di un'altra scansione…",
+    PROGRESS[uid] = {"phase": f"In coda: stanno già girando {MAX_SCANS} scansioni di altri utenti, "
+                              "parte appena una finisce…",
                      "analyzed": 0, "total": None, "found": 0, "moved": 0,
                      "current": "", "started": now()}
     try:
-        with RUN_LOCK:
+        with SCANS:
             _scan(uid, u)
     except Exception as e:
         traceback.print_exc()
@@ -224,8 +253,7 @@ class Mover:
 
 def _scan(uid, u):
     key = u["api_key"]
-    patterns = sorted({compact(k) for k in KEYWORDS + u.get("extra_keywords", [])
-                       if k.strip()}, key=len, reverse=True)
+    matchers = build_matchers(u.get("extra_keywords", []))
     sp = state_path(uid)
     done = set(json.load(open(sp))) if os.path.exists(sp) else set()
     base = {"withDeleted": False}
@@ -264,7 +292,7 @@ def _scan(uid, u):
                     break
                 pr["current"] = a["originalFileName"]
                 try:
-                    hits = analyze(key, a, patterns, min_hits)
+                    hits = analyze(key, a, matchers, min_hits)
                 except Exception as e:
                     print(f"[{u.get('name')}] {a['originalFileName']}: {e}", file=sys.stderr)
                     continue
@@ -356,7 +384,7 @@ Poi premi <b>Rianalizza tutto</b>, così i video e le GIF già saltati vengono c
 <option value="trash" {{'selected' if u.mode=='trash'}}>Spostarle nel cestino di Immich</option></select>
 <label class="sw"><input type="checkbox" name="include_videos" {{'checked' if u.include_videos != False}}> Controlla anche i video <small>(solo quelli brevi, fino a {{maxv}} s)</small></label>
 <label class="sw"><input type="checkbox" name="only_whatsapp" {{'checked' if u.only_whatsapp}}> Solo immagini arrivate da WhatsApp <small>(più veloce, meno rischi)</small></label>
-<label>Parole aggiuntive <small>(separate da virgola)</small></label>
+<label>Parole aggiuntive <small>(separate da virgola; frasi intere, es. «buon compleanno». Buongiorno, buonanotte, Natale, Pasqua, buon anno… ci sono già)</small></label>
 <input type="text" name="extra" value="{{', '.join(u.extra_keywords or [])}}" placeholder="es. buon compleanno, un abbraccio">
 <label>Parole minime per immagine <small>(2 = più prudente)</small></label>
 <input type="number" name="min_hits" min="1" max="5" value="{{u.min_hits or 1}}">
@@ -473,10 +501,17 @@ def save():
     uid = need_user()
     if uid:
         f = request.form
+        extra = [k.strip() for k in f.get("extra", "").split(",") if k.strip()]
+        bad = [k for k in extra if not extra_ok(k)]
+        extra = [k for k in extra if extra_ok(k)]
+        if bad:
+            flash("Non ho salvato " + ", ".join(f"«{k}»" for k in bad) + ": sono parole troppo generiche "
+                  "e prenderebbero anche foto vere (es. «anno» c'è in «hanno»). Usa frasi intere, "
+                  "come «buon compleanno» o «felice anno nuovo».")
         save_user(uid, {"enabled": "enabled" in f, "mode": f.get("mode", "review"),
                         "only_whatsapp": "only_whatsapp" in f,
                         "include_videos": "include_videos" in f,
-                        "extra_keywords": [k.strip() for k in f.get("extra", "").split(",") if k.strip()],
+                        "extra_keywords": extra,
                         "min_hits": max(1, min(5, int(f.get("min_hits") or 1)))})
         flash("Impostazioni salvate." + (" La pulizia è attiva ✅" if "enabled" in f else " La pulizia è disattivata."))
     return redirect("/")
