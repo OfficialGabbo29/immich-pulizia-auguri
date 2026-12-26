@@ -2,9 +2,11 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/OfficialGabbo29/immich-pulizia-auguri" \
       org.opencontainers.image.description="Pulizia automatica di immagini, GIF e video di auguri per Immich" \
       org.opencontainers.image.licenses="MIT"
-RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ita ffmpeg \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libgomp1 \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir requests pytesseract pillow flask waitress
+    && pip install --no-cache-dir requests pillow flask waitress \
+       rapidocr==3.10.1 onnxruntime==1.32.0 rapidfuzz==4.0.1 \
+    && python -c "from rapidocr import RapidOCR; RapidOCR()"
 ARG APP_VERSION=dev
 COPY app.py /app/app.py
 ENV PYTHONUNBUFFERED=1 DATA_DIR=/data APP_VERSION=$APP_VERSION \

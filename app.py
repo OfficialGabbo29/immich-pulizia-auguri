@@ -10,9 +10,9 @@ from datetime import datetime
 import requests
 from flask import Flask, request, session, redirect, render_template_string, flash
 
-# Tesseract di serie usa tutti i processori per ogni immagine: con più scansioni insieme
-# si intralciano e tutto diventa lentissimo. Un processore per OCR è molto più veloce.
-os.environ.setdefault("OMP_THREAD_LIMIT", "1")
+# L'OCR di serie usa tutti i processori per ogni immagine: con più scansioni insieme
+# si intralciano e tutto diventa lentissimo. Pochi processori per OCR è molto più veloce.
+OCR_THREADS = max(1, int(os.environ.get("OCR_THREADS", "2")))
 IMMICH_URL = os.environ.get("IMMICH_URL", "http://immich:2283").rstrip("/")
 DATA = os.environ.get("DATA_DIR", "/data")
 INTERVAL_H = float(os.environ.get("INTERVAL_HOURS", "6"))
@@ -50,6 +50,10 @@ def compact(s):
         s = s.replace(a, b)
     return re.sub(r"[^a-z]", "", s)
 
+def ocrfix(c):
+    """Errori tipici dell'OCR: «rn» letto come «m» (Buongiomo)."""
+    return c.replace("rn", "m")
+
 def words(s):
     """Testo in parole semplici: minuscole, senza accenti né punteggiatura."""
     s = s.lower()
@@ -62,10 +66,18 @@ def extra_ok(k):
     w = words(k)
     return len(w) >= 2 or (len(w) == 1 and len(w[0]) >= 7)
 
+FUZZY_MIN_LEN = 10   # parole di serie lunghe almeno così: tollerano una lettera sbagliata o persa
+FUZZY_SCORE = 90
+
 def build_matchers(extra):
-    """Parole di serie: cercate anche senza spazi (l'OCR spesso li sbaglia).
+    """Parole di serie: cercate anche senza spazi (l'OCR spesso li sbaglia) e con una lettera di
+    tolleranza («Suonanotte» vale come «Buonanotte»).
     Parole aggiuntive: solo come parole intere, così «anno» non trova «hanno»."""
-    m = [(k, compact(k), None) for k in KEYWORDS]
+    m, seen = [], set()
+    for k in KEYWORDS:                 # «buonanotte» e «buona notte» contano come una parola sola
+        if compact(k) not in seen:
+            seen.add(compact(k))
+            m.append((k, ocrfix(compact(k)), None))
     for k in extra:
         if extra_ok(k):
             rx = re.compile(r"(?<![a-z])" + r" ?".join(map(re.escape, words(k))) + r"(?![a-z])")
@@ -106,15 +118,40 @@ def immich(method, path, key=None, token=None, **kw):
 MAX_VIDEO_S = float(os.environ.get("MAX_VIDEO_SECONDS", "120"))
 FRAMES = int(os.environ.get("FRAMES_PER_VIDEO", "8"))
 
+_OCR = threading.local()
+
+def ocr_engine():
+    # PP-OCR (lo stesso tipo di OCR di Immich): legge anche le scritte decorative in corsivo.
+    if not hasattr(_OCR, "e"):
+        from rapidocr import RapidOCR
+        _OCR.e = RapidOCR(params={"Global.log_level": "error",
+                                  "EngineConfig.onnxruntime.intra_op_num_threads": OCR_THREADS,
+                                  "EngineConfig.onnxruntime.inter_op_num_threads": 1})
+    return _OCR.e
+
 def ocr_img(img):
-    import pytesseract
-    from PIL import ImageOps
-    img = img.convert("L")
-    if img.width > 1280:
-        img = img.resize((1280, int(img.height * 1280 / img.width)))
-    txt = pytesseract.image_to_string(img, lang="ita+eng")
-    # i testi chiari su sfondo scuro si leggono meglio invertiti
-    return txt + " " + pytesseract.image_to_string(ImageOps.invert(img), lang="ita+eng")
+    import numpy as np
+    img = img.convert("RGB")
+    if max(img.size) > 1600:
+        f = 1600 / max(img.size)
+        img = img.resize((int(img.width * f), int(img.height * f)))
+    r = ocr_engine()(np.array(img)[:, :, ::-1])   # RapidOCR vuole BGR, come OpenCV
+    return "\n".join(r.txts or ())
+
+IMMICH_OCR = {"ok": True}   # diventa False se questo Immich non ha l'OCR (versioni prima della 2.2)
+
+def immich_ocr(key, asset_id):
+    """Testo già letto da Immich (se ha l'OCR attivo): non costa niente."""
+    if not IMMICH_OCR["ok"]:
+        return ""
+    try:
+        return "\n".join(b.get("text", "") for b in immich("GET", f"/assets/{asset_id}/ocr", key=key) or [])
+    except requests.HTTPError as e:
+        if e.response is not None and e.response.status_code == 404 and "/ocr" in (e.response.url or ""):
+            IMMICH_OCR["ok"] = False
+        return ""
+    except Exception:
+        return ""
 
 def seconds(d):
     try:
@@ -180,13 +217,25 @@ def frames(key, a):
     raw = immich("GET", f"/assets/{a['id']}/thumbnail", key=key, params={"size": "preview"})
     yield Image.open(io.BytesIO(raw))
 
-def analyze(key, a, matchers, min_hits):
+def match_text(txt, matchers):
+    from rapidfuzz import fuzz
+    c, spaced = ocrfix(compact(txt)), " ".join(words(txt))
     hits = set()
+    for name, comp, rx in matchers:
+        if comp:
+            if comp in c or (len(comp) >= FUZZY_MIN_LEN and len(c) >= len(comp) - 1
+                             and fuzz.partial_ratio(comp, c) >= FUZZY_SCORE):
+                hits.add(name)
+        elif rx.search(spaced):
+            hits.add(name)
+    return hits
+
+def analyze(key, a, matchers, min_hits):
+    hits = match_text(immich_ocr(key, a["id"]), matchers)
+    if len(hits) >= min_hits:
+        return sorted(hits)
     for img in frames(key, a):
-        txt = ocr_img(img)
-        c, spaced = compact(txt), " ".join(words(txt))
-        hits.update(name for name, comp, rx in matchers
-                    if (comp and comp in c) or (rx and rx.search(spaced)))
+        hits |= match_text(ocr_img(img), matchers)
         if len(hits) >= min_hits:
             break     # trovato: inutile leggere gli altri fotogrammi
     return sorted(hits)

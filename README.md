@@ -8,6 +8,10 @@ leggendone il testo con OCR, e li sposta in un **album di controllo** o nel **ce
 
 **Ogni utente di Immich** entra nella pagina web con il proprio account e decide da sé se attivarla.
 
+- **OCR moderno (PP-OCR):** legge anche le scritte decorative in corsivo e dorate. Se in Immich è attivo il
+  riconoscimento del testo (OCR, da Immich 2.2), usa prima il testo già letto da Immich, che non costa niente.
+- **Tolleranza sugli errori di lettura:** nelle parole lunghe una lettera sbagliata o persa va bene
+  (*Suonanotte* vale come *Buonanotte*, *Buongiomo* come *Buongiorno*).
 - **Immagini:** legge il testo dell'anteprima, anche se è chiaro su sfondo scuro.
 - **GIF animate:** legge più fotogrammi lungo l'animazione.
 - **Video:** legge più fotogrammi, ma solo nei video brevi (di default fino a 120 s). I video lunghi
@@ -86,6 +90,7 @@ Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disatti
 | `FRAMES_PER_VIDEO` | `8` | Fotogrammi letti per ogni video o GIF |
 | `ALBUM_NAME` | `🗑️ Da eliminare - Auguri` | Nome dell'album di controllo |
 | `MAX_SCANS` | `2` | Quanti utenti possono fare la scansione insieme |
+| `OCR_THREADS` | `2` | Processori usati da ogni scansione per l'OCR |
 | `KEEP_ALBUM_NAME` | `✋ Non eliminare` | Nome dell'album delle foto protette |
 
 ## Cose da sapere
@@ -125,10 +130,10 @@ bash /mnt/user/Software/Immich_Pulizia_Auguri/build.sh
 ## English
 
 Companion app for [Immich](https://immich.app). It finds "good morning", "good night" and holiday
-greeting **images, GIFs and short videos** by reading their text with OCR (Tesseract), and moves
+greeting **images, GIFs and short videos** by reading their text with OCR (PP-OCR via RapidOCR, plus Immich's own OCR when enabled), and moves
 them to a review album or to the Immich trash (never permanently deleted). Each Immich user
 signs in on the web UI and enables it for their own library. Built-in keywords are **Italian**.
-Users can add their own in any language that Tesseract's `ita+eng` models can read.
+Users can add their own phrases (Latin alphabet).
 
 Install it from Unraid Community Applications, or with the `docker compose` example above
 (`ghcr.io/officialgabbo29/immich-pulizia-auguri:latest`, port `8080`, volume `/data`, env `IMMICH_URL`).
