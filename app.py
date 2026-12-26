@@ -141,11 +141,18 @@ def analyze(key, a, patterns, min_hits):
             break     # trovato: inutile leggere gli altri fotogrammi
     return sorted(hits)
 
+STOP_REQ = set() # utenti che hanno chiesto di fermare la scansione
+PROGRESS = {}    # uid -> stato della scansione in corso, mostrato nella pagina
+BATCH = 10       # ogni quanti file trovati applico l'azione (album o cestino)
+
 def scan_user(uid):
     u = load_users().get(uid)
     if not u or uid in RUNNING:
         return
     RUNNING.add(uid)
+    PROGRESS[uid] = {"phase": "In coda, attende la fine di un'altra scansione…",
+                     "analyzed": 0, "total": None, "found": 0, "moved": 0,
+                     "current": "", "started": now()}
     try:
         with RUN_LOCK:
             _scan(uid, u)
@@ -154,6 +161,45 @@ def scan_user(uid):
         save_user(uid, {"last_run": now(), "last_result": f"Errore: {e}"})
     finally:
         RUNNING.discard(uid)
+        STOP_REQ.discard(uid)
+        PROGRESS.pop(uid, None)
+
+def count_assets(key, body):
+    """Quanti file corrispondono alla ricerca (None se Immich non lo dice)."""
+    try:
+        return int(immich("POST", "/search/statistics", key=key, json=body)["total"])
+    except Exception:
+        pass
+    try:
+        st = immich("GET", "/assets/statistics", key=key)
+        return int(st["images"] if body.get("type") == "IMAGE" else st["videos"])
+    except Exception:
+        return None
+
+class Mover:
+    """Sposta subito, a gruppi, i file trovati: niente resta in sospeso a fine scansione."""
+    def __init__(self, key, mode):
+        self.key, self.mode, self.album_id, self.pending, self.moved = key, mode, None, [], 0
+
+    def add(self, asset_id):
+        self.pending.append(asset_id)
+        if len(self.pending) >= BATCH:
+            self.flush()
+
+    def flush(self):
+        if not self.pending:
+            return
+        if self.mode == "trash":
+            immich("DELETE", "/assets", key=self.key, json={"ids": self.pending, "force": False})
+        else:
+            if not self.album_id:
+                self.album_id = next((a["id"] for a in immich("GET", "/albums", key=self.key)
+                                      if a["albumName"] == ALBUM), None) \
+                    or immich("POST", "/albums", key=self.key, json={"albumName": ALBUM})["id"]
+            immich("PUT", f"/albums/{self.album_id}/assets", key=self.key,
+                   json={"ids": self.pending})
+        self.moved += len(self.pending)
+        self.pending = []
 
 def _scan(uid, u):
     key = u["api_key"]
@@ -161,62 +207,71 @@ def _scan(uid, u):
                        if k.strip()}, key=len, reverse=True)
     sp = state_path(uid)
     done = set(json.load(open(sp))) if os.path.exists(sp) else set()
-    base = {"size": 500, "withDeleted": False}
+    base = {"withDeleted": False}
     if u.get("only_whatsapp"):
         base["originalFileName"] = "-WA"
     types = ["IMAGE"] + (["VIDEO"] if u.get("include_videos", True) else [])
     min_hits = int(u.get("min_hits", 1))
-    found, analyzed, log = [], 0, []
-    stop = False
+    mover = Mover(key, u.get("mode", "review"))
+    pr = PROGRESS[uid]
+    pr["phase"] = "Conto i file…"
+    totals = [count_assets(key, {**base, "type": t}) for t in types]
+    if all(t is not None for t in totals):
+        pr["total"] = max(0, sum(totals) - len(done))
+    pr["phase"] = "Scansione in corso"
+    analyzed, log, stop = 0, [], False
+
+    def checkpoint():
+        # prima sposto i file trovati, poi segno come controllati: se il container
+        # si ferma a metà, nessun file trovato va perso
+        mover.flush()
+        pr["moved"] = mover.moved
+        json.dump(sorted(done), open(sp, "w"))
+        save_user(uid, {"last_found": (log[::-1] + u.get("last_found", []))[:30]})
+
     for typ in types:
-        body = {**base, "type": typ, "page": 1}
+        body = {**base, "type": typ, "page": 1, "size": 500}
         while not stop:
             res = immich("POST", "/search/metadata", key=key, json=body)["assets"]
             for a in res["items"]:
                 if a["id"] in done:
                     continue
                 # l'utente può averla disattivata nel frattempo
-                if analyzed % 50 == 0 and not load_users().get(uid, {}).get("enabled"):
+                if uid in STOP_REQ or (analyzed % 20 == 0 and
+                                       not load_users().get(uid, {}).get("enabled")):
                     stop = True
                     break
+                pr["current"] = a["originalFileName"]
                 try:
                     hits = analyze(key, a, patterns, min_hits)
                 except Exception as e:
-                    print(f"[{uid}] {a['originalFileName']}: {e}", file=sys.stderr)
+                    print(f"[{u.get('name')}] {a['originalFileName']}: {e}", file=sys.stderr)
                     continue
                 analyzed += 1
+                pr["analyzed"] = analyzed
                 done.add(a["id"])
                 if len(hits) >= min_hits:
-                    found.append(a["id"])
                     log.append(f"{a['originalFileName']} → {', '.join(hits)}")
-                if analyzed % 100 == 0:   # salva i progressi ogni tanto
-                    json.dump(sorted(done), open(sp, "w"))
+                    pr["found"] = len(log)
+                    mover.add(a["id"])
+                    pr["moved"] = mover.moved
+                if analyzed % 50 == 0:
+                    checkpoint()
+                    tot = f"/{pr['total']}" if pr["total"] else ""
+                    print(f"[{u.get('name')}] {analyzed}{tot} analizzati, {len(log)} trovati")
             if not res.get("nextPage"):
                 break
             body["page"] = int(res["nextPage"])
+    checkpoint()
 
-    if found:
-        mode = u.get("mode", "review")
-        album_id = None
-        if mode == "review":
-            album_id = next((a["id"] for a in immich("GET", "/albums", key=key)
-                             if a["albumName"] == ALBUM), None) \
-                or immich("POST", "/albums", key=key, json={"albumName": ALBUM})["id"]
-        for i in range(0, len(found), 200):
-            chunk = found[i:i + 200]
-            if mode == "trash":
-                immich("DELETE", "/assets", key=key, json={"ids": chunk, "force": False})
-            else:
-                immich("PUT", f"/albums/{album_id}/assets", key=key, json={"ids": chunk})
-    json.dump(sorted(done), open(sp, "w"))
-    dest = "spostate nel cestino" if u.get("mode") == "trash" else f"aggiunte all'album «{ALBUM}»"
+    dest = "spostati nel cestino" if mover.mode == "trash" else f"aggiunti all'album «{ALBUM}»"
     if analyzed == 0 and u.get("last_result"):
         save_user(uid, {"last_run": now()})   # niente di nuovo: tengo l'ultimo risultato utile
         return
     save_user(uid, {"last_run": now(),
-                    "last_result": f"Analizzati {analyzed} nuovi file, {len(found)} {dest}.",
-                    "last_found": (log + u.get("last_found", []))[:30]})
-    print(f"[{u.get('name')}] analizzate {analyzed}, trovate {len(found)}")
+                    "last_result": f"Analizzati {analyzed} nuovi file, {len(log)} {dest}."
+                                   + (" (interrotta)" if stop else "")})
+    print(f"[{u.get('name')}] finito: analizzati {analyzed}, trovati {len(log)}")
 
 def now():
     return datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -248,7 +303,11 @@ button{background:#4250af;color:#fff;border:0;padding:10px 18px;border-radius:8p
 button.sec{background:#e4e6f3;color:#333}button.red{background:#c0392b}
 .row{display:flex;gap:8px;flex-wrap:wrap}.msg{background:#fff4d6;padding:10px;border-radius:8px;margin-bottom:12px}
 .sw{display:flex;align-items:center;gap:10px;font-weight:600;margin-top:14px}.sw input{width:20px;height:20px}
-small{color:#666;font-weight:400}ul{font-size:.85rem;color:#444;padding-left:18px}hr{border:0;border-top:1px solid #eee;margin:22px 0}
+small{color:#666;font-weight:400}
+.prog{background:#eef0fb;border-radius:10px;padding:14px;margin-top:18px;font-size:.9rem}
+.bar{background:#d6daf2;border-radius:6px;height:12px;margin:8px 0;overflow:hidden}
+.bar div{background:#4250af;height:100%;width:5%;transition:width .5s}
+.cur{color:#666;font-size:.8rem;margin-top:4px;word-break:break-all}ul{font-size:.85rem;color:#444;padding-left:18px}hr{border:0;border-top:1px solid #eee;margin:22px 0}
 </style></head><body><div class="c">
 <h1>🧹 Pulizia immagini di auguri</h1>
 {% for m in get_flashed_messages() %}<div class="msg">{{m}}</div>{% endfor %}
@@ -278,9 +337,31 @@ small{color:#666;font-weight:400}ul{font-size:.85rem;color:#444;padding-left:18p
 <input type="number" name="min_hits" min="1" max="5" value="{{u.min_hits or 1}}">
 <button>Salva</button></form>
 <div class="row">
-<form method="post" action="/run"><button class="sec" {{'disabled' if running}}>{{'⏳ Scansione in corso…' if running else '▶ Esegui ora'}}</button></form>
+{% if running %}<form method="post" action="/stop"><button class="red">■ Ferma la scansione</button></form>
+{% else %}<form method="post" action="/run"><button class="sec">▶ Esegui ora</button></form>{% endif %}
 <form method="post" action="/reset" onsubmit="return confirm('Rianalizzare tutte le immagini da capo?')"><button class="sec">↺ Rianalizza tutto</button></form>
 </div>
+{% if running %}<div id="prog" class="prog">
+<b id="p-phase">Scansione in corso</b>
+<div class="bar"><div id="p-bar"></div></div>
+<div id="p-text">…</div><div id="p-cur" class="cur"></div></div>
+<script>
+async function upd(){
+  try{
+    const r=await fetch('/status'); const p=await r.json();
+    if(!p.running){location.reload();return}
+    document.getElementById('p-phase').textContent=p.phase;
+    const pct=p.total?Math.min(100,Math.round(p.analyzed*100/p.total)):null;
+    document.getElementById('p-bar').style.width=(pct??5)+'%';
+    document.getElementById('p-text').textContent=
+      'Analizzati '+p.analyzed+(p.total?' di circa '+p.total+' ('+pct+'%)':'')+
+      ' · trovati '+p.found+' · già spostati '+p.moved+' · iniziata il '+p.started;
+    document.getElementById('p-cur').textContent=p.current?('Ora: '+p.current):'';
+  }catch(e){}
+  setTimeout(upd,3000);
+}
+upd();
+</script>{% endif %}
 <hr><b>Ultima esecuzione:</b> {{u.last_run or 'mai'}}<br>{{u.last_result or ''}}
 {% if u.last_found %}<ul>{% for f in u.last_found %}<li>{{f}}</li>{% endfor %}</ul>{% endif %}
 <hr><div class="row"><form method="post" action="/logout"><button class="sec">Esci</button></form>
@@ -368,12 +449,26 @@ def save():
         flash("Impostazioni salvate." + (" La pulizia è attiva ✅" if "enabled" in f else " La pulizia è disattivata."))
     return redirect("/")
 
+@app.get("/status")
+def status():
+    uid = need_user()
+    p = PROGRESS.get(uid) if uid else None
+    return {"running": bool(uid and uid in RUNNING), **(p or {})}
+
+@app.post("/stop")
+def stop_scan():
+    uid = need_user()
+    if uid and uid in RUNNING:
+        STOP_REQ.add(uid)
+        flash("Scansione in arresto: i file già trovati restano spostati.")
+    return redirect("/")
+
 @app.post("/run")
 def run_now():
     uid = need_user()
     if uid and uid not in RUNNING:
         threading.Thread(target=scan_user, args=(uid,), daemon=True).start()
-        flash("Scansione avviata: ricarica la pagina tra qualche minuto per vedere il risultato.")
+        flash("Scansione avviata: qui sotto vedi l'avanzamento.")
     return redirect("/")
 
 @app.post("/reset")

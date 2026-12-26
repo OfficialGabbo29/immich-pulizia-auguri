@@ -60,6 +60,10 @@ Se lo aggiungi al `docker-compose.yml` di Immich, puoi usare `IMMICH_URL: http:/
    - **solo WhatsApp** sì/no
    - **parole aggiuntive** (es. *buon compleanno*, che di default non c'è) e **parole minime** (2 = più prudente)
 4. **Esegui ora** avvia subito una scansione. Poi gira da sola ogni 6 ore e analizza solo i file nuovi.
+   Durante la scansione la pagina mostra **l'avanzamento** (file analizzati, trovati e già spostati,
+   file in lettura) e un pulsante **Ferma la scansione**. I file trovati vengono spostati **subito,
+   a gruppi di 10**, non alla fine: se fermi la scansione o il container si riavvia, quello che è già
+   stato trovato resta spostato.
 
 Ognuno vede e pulisce **solo le proprie foto**. *Rimuovi il mio account* disattiva tutto.
 
